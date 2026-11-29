@@ -103,7 +103,7 @@
 // Stage 1 — screen off: after IDLE_SCREEN_OFF_MS of no button activity the
 //   backlight goes dark, rendering pauses, but the MCU stays awake and all
 //   BLE links stay up. Any button wakes the screen and that first press is
-//   consumed (does not act). Runs even during a session.
+//   consumed (does not act) — except mid-take, where it also acts, so one press stops the take. Runs even during a session.
 // Stage 2 — deep sleep: after IDLE_DEEPSLEEP_MS of no button activity the
 //   MCU deep-sleeps (full reboot on wake, BLE links drop and auto-reconnect).
 //   Suppressed while a take is recording — see Menu::takeActive().

@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 
+#include "hub_link.h"
+
 // Set -DBLE_SCAN_DEBUG=1 in platformio.ini build_flags to log every
 // advertisement seen and every driver match over serial.
 #ifndef BLE_SCAN_DEBUG
@@ -29,6 +31,7 @@ void BleManager::registerDevice(Device *dev) {
 }
 
 bool BleManager::anyDeviceWaiting() const {
+	if (hubLink.hubMode()) return false; // the receiver holds the devices
 	for (size_t i = 0; i < _deviceCount; i++) {
 		if (_devices[i]->usesCentralConnection() && _devices[i]->isActive() &&
 		    !_devices[i]->isConnected()) return true;
@@ -58,7 +61,7 @@ void BleManager::update() {
 		const NimBLEAdvertisedDevice *adv = _pendingConnectAdvertised;
 		_pendingConnectDevice = nullptr;
 		_pendingConnectAdvertised = nullptr;
-		dev->beginGattConnection(adv);
+		if (!hubLink.hubMode()) dev->beginGattConnection(adv);
 	}
 
 	ensureScanning();

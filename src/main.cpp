@@ -10,7 +10,7 @@
 #include "battery.h"
 #include "ble_manager.h"
 #include "ble_server.h"
-#include "dvh_link.h"
+#include "hub_link.h"
 #include "devices/phone_device.h"
 #include "ota.h"
 #include "led.h"
@@ -132,7 +132,7 @@ void setup() {
 	// Max TX power (default is lower): the Mac sat at about -78 dBm and kept
 	// losing the link on supervision timeouts.
 	NimBLEDevice::setPower(20);
-	bleServer.begin(); // GATT server (HID + DVH Link) — must precede any scan
+	bleServer.begin(); // GATT server (HID + Hub) — must precede any scan
 	bleManager.begin();
 
 	// The OTA upload is handled synchronously inside WebServer::handleClient(),
@@ -155,7 +155,7 @@ void loop() {
 	battery.update();
 	bleManager.update();
 	bleServer.tick();
-	dvhLink.tick();
+	hubLink.tick();
 	ota.update();
 	buzzer.update();
 	statusLed.update();
@@ -183,10 +183,11 @@ void loop() {
 
 		lastActivityMs = now;
 		if (screenOff || woke) {
-			// Stage-1 wake: this press only lights the screen back up (v14 §7).
+			// Stage-1 wake: this press only lights the screen back up (v14 §7) —
+			// except mid-take: then it also acts, so one press stops the take.
 			screenOff = false;
 			woke = true;
-			continue;
+			if (!menu.takeActive()) continue;
 		}
 
 		if (settings.buttonSound()) buzzer.beep(); // tactile/audio confirmation
@@ -211,6 +212,11 @@ void loop() {
 	// that legitimately tick on their own (battery%, BLE connect state,
 	// slider telemetry) now go through menu.renderDynamic() instead, which
 	// only touches the small regions that actually changed — see menu.cpp.
+	static bool lastHub = false; // header "RX" badge
+	if (hubLink.hubMode() != lastHub) {
+		lastHub = hubLink.hubMode();
+		dirty = true;
+	}
 	static Ota::State lastOtaState = Ota::State::Idle;
 	bool otaChanged = ota.state() != lastOtaState;
 	lastOtaState = ota.state();

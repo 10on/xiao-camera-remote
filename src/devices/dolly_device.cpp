@@ -7,8 +7,9 @@ DollyDevice dollyDevice;
 namespace {
 
 constexpr size_t kPacketSize = 9;
-const NimBLEUUID kCommandServiceUuid("69400001-b5a3-f393-e0a9-e50e24dcca99");
-const NimBLEUUID kWriteCharacteristicUuid("69400002-b5a3-f393-e0a9-e50e24dcca99");
+const GattSpec kSpec = {"NEEWER-DL", true, "69400001-b5a3-f393-e0a9-e50e24dcca99", false,
+                        1, {"69400002-b5a3-f393-e0a9-e50e24dcca99"}, 0};
+constexpr int kWriteChar = 0;
 
 // Literal packets from the reference web client (everlastengineering.com
 // ble-dl200.min.js). Trailing byte is a fixed per-type constant, not a
@@ -49,43 +50,27 @@ void DollyDevice::drawGlyph(Adafruit_GFX &g, int16_t x, int16_t y, int16_t s, ui
 	g.fillCircle(ix + iw - r - 1, iy + ih - r, r, c);
 }
 
-bool DollyDevice::matchesAdvertisement(const NimBLEAdvertisedDevice *adv) const {
-	if (!adv->haveName()) return false;
-	const std::string name = adv->getName();
-	return name.compare(0, 9, "NEEWER-DL") == 0;
-}
+DollyDevice::DollyDevice() : _link(kSpec, this) {}
 
-void DollyDevice::activate() { _active = true; }
+bool DollyDevice::matchesAdvertisement(const NimBLEAdvertisedDevice *adv) const { return _link.matches(adv); }
+
+void DollyDevice::activate() {
+	_active = true;
+	_link.setWanted(true);
+}
 
 void DollyDevice::deactivate() {
 	_active = false;
 	_moving = false;
 	clearQueue();
-	if (_connected && _write) writePacket(kStop);
-	if (_client) _client->disconnect();
+	if (_link.up()) writePacket(kStop);
+	_link.setWanted(false);
 }
 
-void DollyDevice::beginGattConnection(const NimBLEAdvertisedDevice *adv) {
-	_client = NimBLEDevice::createClient();
-	_client->setClientCallbacks(this, false);
+void DollyDevice::beginGattConnection(const NimBLEAdvertisedDevice *adv) { _link.connect(adv); }
 
-	if (!_client->connect(adv)) {
-		NimBLEDevice::deleteClient(_client);
-		_client = nullptr;
-		return;
-	}
-
-	NimBLERemoteService *service = _client->getService(kCommandServiceUuid);
-	if (!service) {
-		_client->disconnect();
-		return;
-	}
-	_write = service->getCharacteristic(kWriteCharacteristicUuid);
-	if (!_write || !_write->canWriteNoResponse()) {
-		_client->disconnect();
-		return;
-	}
-
+void DollyDevice::onLinkUp() {
+	Serial.println("[dolly] connect");
 	// Reference connect(): SPEED5 -> ... -> SPEED1 with 100 ms gaps. tick()
 	// spaces the rest.
 	_initializing = true;
@@ -94,30 +79,17 @@ void DollyDevice::beginGattConnection(const NimBLEAdvertisedDevice *adv) {
 	_nextInitAtMs = millis() + 100;
 }
 
-void DollyDevice::onConnect(NimBLEClient *) {
-	_connected = true;
-	Serial.println("[dolly] connect");
-}
-
-void DollyDevice::onDisconnect(NimBLEClient *, int reason) {
-	Serial.printf("[dolly] disconnect reason 0x%x\n", reason);
-	_connected = false;
+void DollyDevice::onLinkDown() {
+	Serial.println("[dolly] disconnect");
 	_initializing = false;
 	_nextInitSpeed = 0;
 	_emergencyStep = 0;
 	_moving = false;
 	_speedDirty = false;
 	clearQueue();
-	_write = nullptr;
-	if (_client) {
-		NimBLEDevice::deleteClient(_client);
-		_client = nullptr;
-	}
 }
 
-void DollyDevice::writePacket(const uint8_t *packet) {
-	if (_write) _write->writeValue(packet, kPacketSize, false);
-}
+void DollyDevice::writePacket(const uint8_t *packet) { _link.write(kWriteChar, packet, kPacketSize); }
 
 void DollyDevice::clearQueue() {
 	_txHead = 0;
@@ -172,7 +144,7 @@ static const uint8_t kEmergencyPacketCount =
     sizeof(kEmergencyPackets) / sizeof(kEmergencyPackets[0]);
 
 void DollyDevice::tick() {
-	if (!_connected || !_write) return;
+	if (!_link.up()) return;
 	uint32_t now = millis();
 
 	if (_emergencyStep) {
@@ -214,7 +186,7 @@ void DollyDevice::tick() {
 }
 
 void DollyDevice::handleCommand(Command cmd) {
-	if (!_connected || !_write) return;
+	if (!_link.up()) return;
 	if (cmd == Command::EmergencyStop) {
 		emergencyStop();
 		return;
@@ -258,7 +230,7 @@ void DollyDevice::renderStatusLine(Adafruit_GFX &tft, int16_t y) {
 	tft.setCursor(theme::kPadH, y);
 	tft.setTextSize(theme::kSizeBody);
 	tft.setTextColor(theme::kTextPrimary);
-	if (!_connected) {
+	if (!_link.up()) {
 		tft.setTextColor(_active ? theme::kWarnFill : theme::kTextInactive);
 		tft.printf("Dolly: %s", _active ? "linking..." : "off");
 	} else if (_initializing) {

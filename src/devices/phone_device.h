@@ -74,8 +74,9 @@ void begin();                        // load slot bindings from NVS
 void setupHid(NimBLEServer *server); // once, before the server starts
 void tick();                         // each loop: decide pending peers, battery level
 bool wantsAdvertising();             // a slot of the running rig is waiting for its phone
+bool pairingOpen();                  // a rig slot has no phone yet (any task, lock-free)
 
-// BleServer / DvhLink hooks (NimBLE host task).
+// BleServer / HubLink hooks (NimBLE host task).
 void onEncrypted(const NimBLEConnInfo &connInfo);
 void onPeerDisconnected(uint16_t connHandle);
 void onMacSubscribed(const NimBLEConnInfo &connInfo); // this peer is the Mac, not a phone
@@ -87,6 +88,11 @@ void dropSlot(int slot);   // disconnect the slot's phone (if connected)
 void forgetSlot(int slot); // unbind + delete its bond
 void notify(int slot, uint16_t usage);
 bool addressOf(int slot, NimBLEAddress &out);
+
+// Hub mode (HubLink): the slot as a "P i active addr" line; a phone the
+// receiver paired into a slot ("aabbccddeeff:t").
+void hubLine(int slot, char *out, size_t len);
+void bindFromHub(int slot, const char *addr);
 } // namespace PhoneHub
 
 extern PhoneDevice phoneDevice;  // slot 0 — device index 1, "Phone 1"

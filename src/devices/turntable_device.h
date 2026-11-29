@@ -1,6 +1,7 @@
 #pragma once
 
 #include <NimBLEDevice.h>
+#include "../gatt_link.h"
 #include "device.h"
 
 // BLE central driver for turntable peripherals sharing one protocol:
@@ -20,14 +21,14 @@ struct TurntableProfile {
 	bool service; // firmware takes the service Command bytes (O/o/T/Z) + 10-byte Status
 };
 
-class TurntableDevice : public Device, public NimBLEClientCallbacks {
+class TurntableDevice : public Device, public GattListener {
 public:
-	explicit TurntableDevice(const TurntableProfile &profile)
-		: _profile(profile), _serviceUUID(profile.serviceUuid) {}
+	explicit TurntableDevice(const TurntableProfile &profile);
 
 	const char *name() const override { return _profile.name; }
 	const char *advertisedName() const override { return _profile.advertisedName; }
 	DeviceKind kind() const override { return DeviceKind::Motion; }
+	bool stopTakeOnLoss() const override { return false; }
 	bool supportsHome() const override { return false; }
 	int speedPercent() const override {
 		uint8_t n = _speedCount ? _speedCount : 4;
@@ -41,7 +42,7 @@ public:
 	void drawGlyph(Adafruit_GFX &g, int16_t x, int16_t y, int16_t size, uint16_t color) const override;
 
 	bool isActive() const override { return _active; }
-	bool isConnected() const override { return _connected; }
+	bool isConnected() const override { return _link.up(); }
 	void activate() override;
 	void deactivate() override;
 
@@ -56,9 +57,10 @@ public:
 	bool matchesAdvertisement(const NimBLEAdvertisedDevice *adv) const override;
 	void beginGattConnection(const NimBLEAdvertisedDevice *adv) override;
 
-	// NimBLEClientCallbacks
-	void onConnect(NimBLEClient *client) override;
-	void onDisconnect(NimBLEClient *client, int reason) override;
+	// GattListener
+	void onLinkUp() override {}
+	void onLinkDown() override;
+	void onNotify(int c, const uint8_t *data, size_t len) override;
 
 private:
 	void sendCommand(char c);
@@ -66,15 +68,10 @@ private:
 	void onStatusNotify(const uint8_t *data, size_t len);
 
 	const TurntableProfile _profile;
-	const NimBLEUUID _serviceUUID;
+	GattLink _link;
 
-	NimBLEClient *_client = nullptr;
-	NimBLERemoteCharacteristic *_chCommand = nullptr;
-	NimBLERemoteCharacteristic *_chSpeed = nullptr;
-	NimBLERemoteCharacteristic *_chStatus = nullptr;
 
 	bool _active = false;
-	bool _connected = false;
 
 	// From Status notify (byte layout in docs/ble-protocol.md).
 	uint8_t _state = 0;       // 0 stopped, 1 running, 2 OTA, 3 fault/low-batt

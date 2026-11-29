@@ -2,6 +2,7 @@
 
 #include <NimBLEDevice.h>
 #include "device.h"
+#include "../gatt_link.h"
 
 // BLE central driver for the Neewer DL200 camera dolly.
 // Packets + sequences from the reference web client
@@ -9,8 +10,9 @@
 // ACCEL -> SPEEDn -> ENABLEMOTIONxxx, a stop is LIVEVIDEO -> MANUAL -> STOP,
 // every write in a sequence spaced ~90-100 ms. A bare speed packet has no
 // effect — speed only applies as part of a move sequence.
-class DollyDevice : public Device, public NimBLEClientCallbacks {
+class DollyDevice : public Device, public GattListener {
 public:
+	DollyDevice();
 	const char *name() const override { return "Dolly"; }
 	const char *advertisedName() const override { return "NEEWER-DL"; }
 	DeviceKind kind() const override { return DeviceKind::Motion; }
@@ -21,7 +23,7 @@ public:
 	void drawGlyph(Adafruit_GFX &g, int16_t x, int16_t y, int16_t size, uint16_t color) const override;
 
 	bool isActive() const override { return _active; }
-	bool isConnected() const override { return _connected; }
+	bool isConnected() const override { return _link.up(); }
 	void activate() override;
 	void deactivate() override;
 
@@ -32,9 +34,10 @@ public:
 	bool matchesAdvertisement(const NimBLEAdvertisedDevice *adv) const override;
 	void beginGattConnection(const NimBLEAdvertisedDevice *adv) override;
 
-	// NimBLEClientCallbacks
-	void onConnect(NimBLEClient *client) override;
-	void onDisconnect(NimBLEClient *client, int reason) override;
+	// GattListener
+	void onLinkUp() override;
+	void onLinkDown() override;
+	void onNotify(int, const uint8_t *, size_t) override {}
 
 private:
 	void writePacket(const uint8_t *packet);
@@ -44,10 +47,8 @@ private:
 	void enqueue(const uint8_t *packet);
 	void clearQueue();
 
-	NimBLEClient *_client = nullptr;
-	NimBLERemoteCharacteristic *_write = nullptr;
+	GattLink _link;
 	bool _active = false;
-	bool _connected = false;
 	bool _initializing = false;
 	uint8_t _nextInitSpeed = 0;
 	uint32_t _nextInitAtMs = 0;

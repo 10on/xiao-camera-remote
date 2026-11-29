@@ -5,7 +5,7 @@
 // Owns the single GATT server (the peripheral side of the dual-role link).
 // It hosts two services on one server:
 //   - HID (PhoneDevice) — phones connect and receive the shutter report;
-//   - DVH Link (DvhLink) — the Mac running dvh learns about takes.
+//   - Hub (HubLink) — the DVH Receiver, which takes the phones over.
 //
 // Created once in setup(), before BleManager ever scans: starting a GATT
 // server while a central-role scan is active crashes NimBLE (assert in
@@ -13,9 +13,9 @@
 // the in-progress scan; see h2zero/NimBLE-Arduino#557). Services can't be
 // added after start() without the same resetGATT(), so both are set up here.
 //
-// Two advertising sets (tick()): the phone set (public address, HID) while
-// a rig's phone is missing, the Mac set (random address, DVH Link only, no
-// pairing) while the Mac is not linked.
+// One advertisement (tick()) while a rig's phone is missing or the receiver is
+// not linked. Pairing is open only while a rig slot waits for a new phone,
+// and never in hub mode; the receiver links without pairing.
 class BleServer : public NimBLEServerCallbacks {
 public:
 	void begin(); // once, from setup(), after NimBLEDevice::init()
@@ -28,12 +28,7 @@ public:
 	void onAuthenticationComplete(NimBLEConnInfo &connInfo) override;
 	void onConnParamsUpdate(NimBLEConnInfo &connInfo) override;
 
-	static NimBLEAddress macAddress(); // the Mac set's random static address
-	static bool viaMacSet(uint16_t connHandle);
-
 private:
-	static const uint8_t kPhoneInst = 0;
-	static const uint8_t kMacInst = 1;
 	NimBLEServer *_server = nullptr;
 };
 

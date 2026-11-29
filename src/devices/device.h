@@ -48,6 +48,9 @@ public:
 	virtual bool programRunning() const { return false; }
 	// Device is in an error/fault state that blocks starting motion.
 	virtual bool inFault() const { return false; }
+	// Losing this device mid-take ends the take (E-Stop + phones stop):
+	// a slider or dolly moving blind is dangerous; a turntable is not.
+	virtual bool stopTakeOnLoss() const { return true; }
 	// Short state word for the control-screen status pill, from real telemetry
 	// ("IDLE"/"RUNNING"/"MANUAL"/"HOMING"/"ERROR"...). nullptr -> the Menu falls
 	// back to its own locally-tracked guess (devices with no state feedback).

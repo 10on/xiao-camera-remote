@@ -26,13 +26,14 @@ void SliderDevice::drawGlyph(Adafruit_GFX &g, int16_t x, int16_t y, int16_t s, u
 }
 
 // UUIDs from ~/projects/slider/docs/03_ble_protocol.md
-static const NimBLEUUID kServiceUUID("4fafc201-1fb5-459e-8fcc-c5c9c331914b");
-static const NimBLEUUID kCommandUUID("beb5483e-36e1-4688-b7f5-ea07361b26a8");
-static const NimBLEUUID kSpeedUUID("d8de624e-140f-4a22-8594-e2216b84a5f2");
-static const NimBLEUUID kPositionUUID("a1b2c3d4-e5f6-4789-a012-3456789abcde");
-static const NimBLEUUID kCurrentUUID("f1e2d3c4-b5a6-4978-9012-3456789abcde");
-static const NimBLEUUID kStatusUUID("1c95d5e3-d8f7-413a-bf3d-7a2e5d7be87e");
-static const NimBLEUUID kProgramUUID("c0f1c001-0000-4000-8000-00000000c0de");
+// Order = SliderDevice::kCommand..kProgram; Status and Program notify.
+static const GattSpec kSpec = {"Camera_Slider", false, "4fafc201-1fb5-459e-8fcc-c5c9c331914b", false, 6,
+                               {"beb5483e-36e1-4688-b7f5-ea07361b26a8", "d8de624e-140f-4a22-8594-e2216b84a5f2",
+                                "a1b2c3d4-e5f6-4789-a012-3456789abcde", "f1e2d3c4-b5a6-4978-9012-3456789abcde",
+                                "1c95d5e3-d8f7-413a-bf3d-7a2e5d7be87e", "c0f1c001-0000-4000-8000-00000000c0de"},
+                               (1 << 4) | (1 << 5)};
+
+SliderDevice::SliderDevice() : _link(kSpec, this) {}
 
 enum : uint8_t {
 	kProgramPingPong = 1,
@@ -44,83 +45,40 @@ enum : uint8_t {
 
 void SliderDevice::activate() {
 	_active = true;
+	_link.setWanted(true);
 }
 
 void SliderDevice::deactivate() {
 	_active = false;
-	if (_client) {
-		_client->disconnect();
-	}
+	_link.setWanted(false);
 }
 
-void SliderDevice::beginGattConnection(const NimBLEAdvertisedDevice *adv) {
-	_client = NimBLEDevice::createClient();
-	_client->setClientCallbacks(this, false);
+void SliderDevice::beginGattConnection(const NimBLEAdvertisedDevice *adv) { _link.connect(adv); }
 
-	if (!_client->connect(adv)) {
-		NimBLEDevice::deleteClient(_client);
-		_client = nullptr;
-		return;
-	}
-
-	NimBLERemoteService *svc = _client->getService(kServiceUUID);
-	if (!svc) {
-		_client->disconnect();
-		return;
-	}
-
-	_chCommand = svc->getCharacteristic(kCommandUUID);
-	_chSpeed = svc->getCharacteristic(kSpeedUUID);
-	_chPosition = svc->getCharacteristic(kPositionUUID);
-	_chCurrent = svc->getCharacteristic(kCurrentUUID);
-	_chStatus = svc->getCharacteristic(kStatusUUID);
-	_chProgram = svc->getCharacteristic(kProgramUUID);
-
-	if (_chStatus && _chStatus->canNotify()) {
-		_chStatus->subscribe(true, [this](NimBLERemoteCharacteristic *,
-		                                   uint8_t *data, size_t len, bool) {
-			onStatusNotify(data, len);
-		});
-	}
-	if (_chProgram && _chProgram->canNotify()) {
-		_chProgram->subscribe(true, [this](NimBLERemoteCharacteristic *,
-		                                    uint8_t *data, size_t len, bool) {
-			onProgramNotify(data, len);
-		});
-	}
-
+void SliderDevice::onLinkUp() {
 	// Select the slider-owned default without overwriting its saved parameters.
 	// Program notify fills _speedPercent with the slider's real cfg.speed.
-	if (_chProgram) sendProgram(kProgramSelect);
+	if (_link.has(kProgram)) sendProgram(kProgramSelect);
 	else sendSpeed(_speedPercent); // compatibility with older slider firmware
 }
 
-void SliderDevice::onConnect(NimBLEClient *) {
-	_connected = true;
+void SliderDevice::onNotify(int c, const uint8_t *data, size_t len) {
+	if (c == kStatus) onStatusNotify(data, len);
+	else if (c == kProgram) onProgramNotify(data, len);
 }
 
-void SliderDevice::onDisconnect(NimBLEClient *, int) {
-	_connected = false;
+void SliderDevice::onLinkDown() {
 	_flags = 0;
 	_state = 0;
 	_error = 0;
 	_program = kProgramPingPong;
 	_programCaps = 0;
 	_programRunning = false;
-	_chCommand = _chSpeed = _chPosition = _chCurrent = _chStatus = nullptr;
-	_chProgram = nullptr;
-	if (_client) {
-		NimBLEDevice::deleteClient(_client);
-		_client = nullptr;
-	}
-	// If still active, BleManager's ensureScanning() picks this device
-	// back up as "waiting" on the next update() and reconnects.
+	// If still active, BleManager (or the receiver) reconnects.
 }
 
 void SliderDevice::sendCommand(char cmd) {
-	if (_chCommand) {
-		_chCommand->writeValue(reinterpret_cast<uint8_t *>(&cmd), 1, false);
-	}
+	_link.write(kCommand, &cmd, 1);
 }
 
 // Legacy Speed characteristic (firmware without the Program API): 2-byte uint16
@@ -131,16 +89,14 @@ void SliderDevice::sendSpeed(uint8_t percent) {
 	percent = constrain(percent, (uint8_t)1, (uint8_t)100);
 	float t = (percent - 1) / 99.0f;
 	uint16_t interval = (uint16_t)lroundf(5000.0f * powf(100.0f / 5000.0f, t));
-	if (_chSpeed) {
-		_chSpeed->writeValue(reinterpret_cast<uint8_t *>(&interval), 2, false);
-	}
+	_link.write(kSpeed, &interval, 2);
 }
 
 void SliderDevice::sendProgram(uint8_t action, uint8_t speedPercent,
                                uint8_t startPoint, uint8_t flags) {
-	if (!_chProgram) return;
+	if (!_link.has(kProgram)) return;
 	uint8_t packet[6] = {1, kProgramPingPong, action, speedPercent, startPoint, flags};
-	_chProgram->writeValue(packet, sizeof(packet), false);
+	_link.write(kProgram, packet, sizeof(packet));
 }
 
 // One arrow press = one 10% step on the slider's native 1..100% scale.  We snap
@@ -157,7 +113,7 @@ void SliderDevice::nudgeSpeed(int delta) {
 	// the slider notifies cfg.speed at 10Hz and the stale value would bounce the UI.
 	_speedEchoMuteUntilMs = millis() + 600;
 
-	if (_chProgram) sendProgram(kProgramConfigure, _speedPercent);
+	if (_link.has(kProgram)) sendProgram(kProgramConfigure, _speedPercent);
 	else sendSpeed(_speedPercent);
 }
 
@@ -207,7 +163,7 @@ void SliderDevice::tick() {
 }
 
 bool SliderDevice::canExecuteCommand(Command cmd) const {
-	if (!_connected) return false;
+	if (!_link.up()) return false;
 
 	if (cmd == Command::MoveForward || cmd == Command::MoveBackward) {
 		const bool blockedByEndstop = cmd == Command::MoveForward
@@ -220,14 +176,14 @@ bool SliderDevice::canExecuteCommand(Command cmd) const {
 		return _state == 0 || _state == 1;
 	}
 	if (cmd == Command::StartProgram) {
-		return _chProgram && (_programCaps & 0x03) == 0x03 && _state == 0;
+		return _link.has(kProgram) && (_programCaps & 0x03) == 0x03 && _state == 0;
 	}
 
 	return true;
 }
 
 void SliderDevice::handleCommand(Command cmd) {
-	if (!_connected) return;
+	if (!_link.up()) return;
 
 	switch (cmd) {
 	case Command::MoveForward:
@@ -250,10 +206,10 @@ void SliderDevice::handleCommand(Command cmd) {
 		nudgeSpeed(-1);
 		break;
 	case Command::StartProgram:
-		if (_chProgram) sendProgram(kProgramStart);
+		if (_link.has(kProgram)) sendProgram(kProgramStart);
 		break;
 	case Command::StopProgram:
-		if (_chProgram) sendProgram(kProgramStop);
+		if (_link.has(kProgram)) sendProgram(kProgramStop);
 		else sendCommand('S');
 		break;
 	case Command::ResetFault:
@@ -269,7 +225,7 @@ void SliderDevice::renderStatusLine(Adafruit_GFX &tft, int16_t y) {
 	tft.setTextSize(theme::kSizeBody);
 	tft.setTextColor(theme::kTextPrimary);
 
-	if (!_connected) {
+	if (!_link.up()) {
 		tft.setTextColor(_active ? theme::kWarnFill : theme::kTextInactive);
 		tft.printf("%s: %s", name(), _active ? "connecting..." : "off");
 		return;

@@ -1,8 +1,8 @@
 # PlatformIO pre-build script: patch NimBLE's Security Manager so the app can
 # refuse pairing per connection (ble_sm_app_allow_pairing, weak default =
-# allow). The remote refuses pairing on its Mac advertising set: macOS pairs
-# any peer that has a HID service and then forces keyboard link parameters
-# (2 s supervision timeout) that drop the Mac link. Idempotent.
+# allow). The remote opens pairing only while a rig slot waits for a new
+# phone: macOS pairs any peer that has a HID service and then forces keyboard
+# link parameters (2 s supervision timeout) that drop the Mac link. Idempotent.
 import os
 
 Import("env")  # noqa: F821

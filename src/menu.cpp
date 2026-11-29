@@ -9,7 +9,7 @@
 #include "device_registry.h"
 #include "devices/phone_device.h"
 #include "display.h"
-#include "dvh_link.h"
+#include "hub_link.h"
 #include "ota.h"
 #include "led.h"
 #include "battery.h"
@@ -50,7 +50,7 @@ void Menu::endSession() {
 		fanToPhones(_activeRig, Command::StopRecord);
 		fanToMain(_activeRig, Command::EmergencyStop);
 	}
-	dvhLink.stop();
+	hubLink.stop();
 	for (int i = 0; i < deviceCount(); i++)
 		if (deviceAt(i)->isActive()) deviceAt(i)->deactivate();
 
@@ -67,7 +67,7 @@ void Menu::startTake() {
 	_takeActive = true;
 	_recordStartedAtMs = millis();
 	fanToPhones(_activeRig, Command::Record);
-	dvhLink.take();
+	hubLink.take();
 	const Rig *r = rigAt(_activeRig);
 	Device *m = rigMainOf(_activeRig);
 	if (r && r->takeMode == TakeMode::RecordAndMoveMain && m) {
@@ -86,7 +86,7 @@ void Menu::stopTake() {
 	_takeActive = false;
 	_recordStartedAtMs = 0;
 	fanToPhones(_activeRig, Command::StopRecord);
-	dvhLink.stop();
+	hubLink.stop();
 	const Rig *r = rigAt(_activeRig);
 	Device *m = rigMainOf(_activeRig);
 	if (r && r->takeMode == TakeMode::RecordAndMoveMain && m) {
@@ -238,18 +238,19 @@ bool Menu::update() {
 		}
 	}
 
-	// Main lost mid-take -> immediate broadcast stop + end the take (§4).
+	// Main lost mid-take -> immediate broadcast stop + end the take (§4) —
+	// for a slider/dolly. A turntable's take goes on: phones keep recording.
 	if (_screen == Screen::Control && m && _mainEverReady && !mainNow && _takeActive) {
-		fanToMain(_activeRig, Command::EmergencyStop);
-		fanToPhones(_activeRig, Command::StopRecord);
-		_takeActive = false;
-		_recordStartedAtMs = 0;
+		if (m->stopTakeOnLoss()) {
+			fanToMain(_activeRig, Command::EmergencyStop);
+			fanToPhones(_activeRig, Command::StopRecord);
+			_takeActive = false;
+			_recordStartedAtMs = 0;
+			hubLink.stop();
+		}
+		if (_mainMotion != MainMotion::Stopped) needRender = true;
 		_mainMotion = MainMotion::Stopped;
-		needRender = true;
 	}
-	// Main lost: whatever take was running (phones or a phone-less program
-	// take for the Mac) is over.
-	if (m && _mainEverReady && !mainNow) dvhLink.stop();
 
 	bool lost = mainLostTakeoverActive();
 	if (lost != _shownMainLost) needRender = true;
@@ -514,7 +515,7 @@ void Menu::handleControlButton(ButtonId id, ButtonEvent ev) {
 			_mainMotion = MainMotion::Stopped;
 			fanToMain(_activeRig, Command::EmergencyStop);
 			fanToPhones(_activeRig, Command::StopRecord);
-			dvhLink.stop();
+			hubLink.stop();
 			return;
 		}
 		if (id == ButtonId::Left) { endSession(); return; }
@@ -536,10 +537,10 @@ void Menu::handleControlButton(ButtonId id, ButtonEvent ev) {
 			// on the slider recording on its own.
 			if (m->programRunning()) {
 				m->handleCommand(Command::StopProgram);
-				dvhLink.stop();
+				hubLink.stop();
 			} else if (!m->inFault() && m->canExecuteCommand(Command::StartProgram)) {
 				m->handleCommand(Command::StartProgram);
-				dvhLink.take();
+				hubLink.take();
 			}
 		} else if (m) { // phone-less plain motion device: Ok is a plain STOP
 			m->handleCommand(Command::StopMove);

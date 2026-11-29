@@ -3,8 +3,10 @@
 #include <Preferences.h>
 #include <string.h>
 
+#include <atomic>
+
 #include "../battery.h"
-#include "../dvh_link.h"
+#include "../hub_link.h"
 #include "../theme.h"
 
 PhoneDevice phoneDevice(0);
@@ -173,7 +175,10 @@ void PhoneHub::setupHid(NimBLEServer *server) {
 	g_hid->setBatteryLevel(battery.percent());
 }
 
+static void refreshPairingOpen();
+
 void PhoneHub::tick() {
+	refreshPairingOpen();
 	uint32_t now = millis();
 	uint16_t drop[6];
 	int nDrop = 0;
@@ -208,6 +213,27 @@ void PhoneHub::tick() {
 // Every bonded phone stays linked, in the rig or not (iOS stops
 // reconnecting on its own after the remote drops it a few times); plus a
 // rig slot still waiting for its first phone.
+// Read from NimBLE's Security Manager under the host lock: an atomic flag
+// refreshed by tick(), never g_mutex (lock-order inversion with the host).
+static std::atomic<bool> g_pairingOpen{false};
+
+bool PhoneHub::pairingOpen() { return g_pairingOpen.load(); }
+
+// Open while a rig slot has no phone, or its phone was paired only with
+// the receiver (hub mode) and has no bond here yet. Closed in hub mode.
+static void refreshPairingOpen() {
+	static uint32_t lastMs = 0;
+	if (millis() - lastMs < 500) return;
+	lastMs = millis();
+	bool open = false;
+	for (int i = 0; i < PhoneHub::kSlots && !hubLink.hubMode(); i++) {
+		if (!kDevices[i]->isActive()) continue;
+		NimBLEAddress a;
+		if (!PhoneHub::addressOf(i, a) || !NimBLEDevice::isBonded(a)) open = true;
+	}
+	g_pairingOpen.store(open);
+}
+
 bool PhoneHub::wantsAdvertising() {
 	for (int i = 0; i < kSlots; i++)
 		// Only the rig's slots: advertising for a bound phone that is away
@@ -220,7 +246,7 @@ bool PhoneHub::wantsAdvertising() {
 
 void PhoneHub::onEncrypted(const NimBLEConnInfo &connInfo) {
 	uint16_t h = connInfo.getConnHandle();
-	if (dvhLink.isMac(h)) return;
+	if (hubLink.isReceiver(h)) return;
 	ble_addr_t id = *connInfo.getIdAddress().getBase();
 
 	Lock lock;
@@ -263,7 +289,43 @@ void PhoneHub::onMacSubscribed(const NimBLEConnInfo &connInfo) {
 }
 
 bool PhoneHub::connected(int slot) {
+	if (hubLink.hubMode()) return hubLink.phoneLinked(slot);
 	return slot >= 0 && slot < kSlots && g_slots[slot].conn != kNone;
+}
+
+// Address as "aabbccddeeff:t" (MSB first, t = 0 public / 1 random), the hub
+// protocol's form; the receiver uses the same.
+static void fmtAddr(const ble_addr_t &a, char *out, size_t len) {
+	snprintf(out, len, "%02x%02x%02x%02x%02x%02x:%u", a.val[5], a.val[4], a.val[3], a.val[2], a.val[1],
+	         a.val[0], a.type ? 1 : 0);
+}
+
+void PhoneHub::hubLine(int slot, char *out, size_t len) {
+	char addr[20] = "-";
+	{
+		Lock lock;
+		if (g_slots[slot].bound) fmtAddr(g_slots[slot].addr, addr, sizeof(addr));
+	}
+	snprintf(out, len, "P %d %d %s", slot, kDevices[slot]->isActive() ? 1 : 0, addr);
+}
+
+void PhoneHub::bindFromHub(int slot, const char *addr) {
+	unsigned b[6], t;
+	if (slot < 0 || slot >= kSlots ||
+	    sscanf(addr, "%2x%2x%2x%2x%2x%2x:%u", &b[5], &b[4], &b[3], &b[2], &b[1], &b[0], &t) != 7)
+		return;
+	ble_addr_t a = {};
+	a.type = t ? BLE_ADDR_RANDOM : BLE_ADDR_PUBLIC;
+	for (int i = 0; i < 6; i++) a.val[i] = (uint8_t)b[i];
+	{
+		Lock lock;
+		for (auto &s : g_slots)
+			if (s.bound && sameAddr(s.addr, a)) s.bound = false;
+		g_slots[slot].bound = true;
+		g_slots[slot].addr = a;
+	}
+	saveBindings();
+	Serial.printf("[phone] %s bound via receiver: %s\n", kNames[slot], addr);
 }
 
 bool PhoneHub::bound(int slot) { return slot >= 0 && slot < kSlots && g_slots[slot].bound; }
@@ -282,6 +344,7 @@ void PhoneHub::dropSlot(int slot) {
 void PhoneHub::forgetSlot(int slot) {
 	if (slot < 0 || slot >= kSlots) return;
 	dropSlot(slot);
+	if (hubLink.hubMode()) hubLink.forget(slot);
 	bool was;
 	ble_addr_t a;
 	{
@@ -347,6 +410,10 @@ void PhoneDevice::tick() {
 void PhoneDevice::handleCommand(Command cmd) {
 	if (cmd != Command::Record && cmd != Command::StopRecord) return;
 	if (!isConnected()) return;
+	if (hubLink.hubMode()) { // the receiver presses and releases
+		hubLink.click(_slot);
+		return;
+	}
 	PhoneHub::notify(_slot, kConsumerVolumeIncrement);
 	_pressedAtMs = millis();
 	_releasePending = true;

@@ -7,6 +7,7 @@
 #include "battery.h"
 #include "device_registry.h"
 #include "devices/phone_device.h"
+#include "hub_link.h"
 #include "display.h"
 #include "ota.h"
 #include "settings.h"
@@ -94,15 +95,21 @@ void chromeBattery(const char *left, uint16_t barColor, const char *extraRight =
 	int16_t rightX = t.width() - theme::kCornerSafeInset;
 	text(rightX, kHdrMid, b, theme::kTextPrimary, AlignR);
 
+	t.setFont(nullptr);
+	t.setTextSize(1);
+	int16_t x1, y1;
+	uint16_t w, h;
+	t.getTextBounds(b, 0, 0, &x1, &y1, &w, &h);
+	rightX -= (int16_t)w + 8;
 	if (extraRight) {
+		text(rightX, kHdrMid, extraRight, extraColor ? extraColor : theme::kTextSecondary, AlignR);
 		t.setFont(nullptr);
 		t.setTextSize(1);
-		int16_t x1, y1;
-		uint16_t w, h;
-		t.getTextBounds(b, 0, 0, &x1, &y1, &w, &h);
-		text(rightX - (int16_t)w - 8, kHdrMid, extraRight,
-		     extraColor ? extraColor : theme::kTextSecondary, AlignR);
+		t.getTextBounds(extraRight, 0, 0, &x1, &y1, &w, &h);
+		rightX -= (int16_t)w + 8;
 	}
+	// Hub mode: the DVH Receiver holds the radio links.
+	if (hubLink.hubMode()) text(rightX, kHdrMid, "RX", theme::kPhoneFill, AlignR);
 }
 
 // One centred footer line. `cy` is its centre; default sits it just inside
